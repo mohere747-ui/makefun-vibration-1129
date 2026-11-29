@@ -1,4 +1,5 @@
 """Vibration trend classification and onset estimation (standard library only)."""
+# v2: floor guard, short-spike peak, Rule C wired.
 import json
 import math
 import os
@@ -36,6 +37,8 @@ def active_values(times, values):
         floor = -math.inf
     else:
         floor = math.exp(0.5 * (logs[best[1] - 1] + logs[best[1]]))
+    if sum(1 for v in values[-10:] if v >= floor) < 5:
+        floor = -math.inf
     return [(t, math.log(v)) for t, v in zip(times, values) if v >= floor]
 
 
@@ -111,6 +114,13 @@ def solve(times, values):
     y = [a[1] for a in act]
     n = len(y)
 
+    # Rule C: a terminal upward tail, judged on the full active series (glitches included).
+    term_c = False
+    for kk in range(max(6, n - 5), n - 1):
+        if terminal_departure(t, y, kk):
+            term_c = True
+            break
+
     j = None
     stepk = max(1, n // 2000)
     blk0 = max(4, n // 8)
@@ -131,13 +141,15 @@ def solve(times, values):
         short = median(y[k:k + 6]) - pm
         if short < max(base_thr, 2.2 * noise):
             continue
-        long = median(y[k:k + 15]) - pm
+        long = max(median(y[k:k + 15]), median(y[k:k + 6])) - pm
         if long < 0.18 or long < 0.5 * short:
             continue
         j = k
         break
 
     if j is None:
+        if term_c:
+            return {"label": "insufficient_data", "onset_time": None}
         blk = max(4, n // 8)
         early, late = median(y[:blk]), median(y[-blk:])
         if late - early > 0.22 and slope(t, y) > 0.00003:
@@ -161,7 +173,7 @@ def solve(times, values):
     b1 = median(post[:third])
     b2 = median(post[third:2 * third])
     b3 = median(post[-third:])
-    peak = max(b1, b2, b3)
+    peak = max(median(post[:6]), b1, b2, b3)
     tail_slope = slope(t[j + third:], post[third:]) if len(post) > 2 * third + 2 else 0.0
     onset = round(t[j], 6)
 
