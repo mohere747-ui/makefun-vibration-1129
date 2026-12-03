@@ -53,7 +53,26 @@ def active(times, values):
         floor = -math.inf
     else:
         floor = math.exp(0.5 * (logs[cut[1] - 1] + logs[cut[1]]))
-    if sum(v >= floor for v in values[-10:]) < 5:
+        # A large prefix/suffix split is a level shift, not an inactive floor:
+        # peeling it would delete the pre-change baseline.  Only peel when the
+        # low readings are scattered (true inactive periods) or a small prefix.
+        below_t = [t for t, v in zip(times, values) if v < floor]
+        above_t = [t for t, v in zip(times, values) if v >= floor]
+        if below_t and above_t and max(below_t) < min(above_t) and len(below_t) >= 0.15 * len(values):
+            above = sorted((t, math.log(v)) for t, v in zip(times, values) if v >= floor)
+            third = max(1, len(above) // 3)
+            up_trend = med([y for _, y in above[-third:]]) - med([y for _, y in above[:third]])
+            below_med = med(logs[:cut[1]])
+            early = med([y for _, y in above[:third]])
+            # Peel only a true inactive floor: a much lower prefix that is
+            # followed by a rising series.  A flat prefix/suffix split is a
+            # level shift (keep the baseline); a similar-level prefix followed
+            # by a gradual rise is the baseline itself (keep it too).
+            if up_trend > 0.15 and below_med < early + math.log(0.5):
+                pass
+            else:
+                floor = -math.inf
+    if floor != -math.inf and sum(v >= floor for v in values[-10:]) < 5:
         floor = -math.inf
     return [(t, math.log(v)) for t, v in zip(times, values) if v >= floor]
 
